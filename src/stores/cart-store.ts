@@ -6,6 +6,7 @@ import type {
   CartItem,
   DietaryType,
   MockOrder,
+  PaymentStatus,
   SelectedCustomisation,
   ServiceMode,
 } from "@/types";
@@ -60,6 +61,14 @@ interface CartStoreState {
   removeItem: (restaurantId: string, cartItemId: string) => void;
   clearCart: (restaurantId: string) => void;
   placeMockOrder: (input: PlaceMockOrderInput) => MockOrder | null;
+
+  // Order & payment flow transitions (simulated in Phase 01.1; backend-ready)
+  confirmMockOrder: (restaurantId: string) => void;
+  rejectMockOrder: (restaurantId: string, reason?: string) => void;
+  recoverRejectedOrderToCart: (restaurantId: string) => void;
+  setMockPaymentStatus: (restaurantId: string, status: PaymentStatus) => void;
+  dismissReviewPrompt: (restaurantId: string) => void;
+  resetDemoOrderFlow: (restaurantId: string) => void;
 }
 
 export const useCartStore = create<CartStoreState>()(
@@ -203,7 +212,6 @@ export const useCartStore = create<CartStoreState>()(
         const todayKey = getLocalDateKey(now);
         const prevCounter = get().dailyTokenByRestaurant[input.restaurantId];
 
-        // Refresh daily: reset back to 1 when the local calendar date changes
         const nextTokenNumber =
           prevCounter && prevCounter.dateKey === todayKey
             ? prevCounter.lastToken + 1
@@ -226,6 +234,9 @@ export const useCartStore = create<CartStoreState>()(
           totalMinor,
           taxLabel: input.taxLabel,
           placedAtIso: now.toISOString(),
+          orderStatus: "pending_confirmation",
+          paymentStatus: null,
+          reviewDismissed: false,
           isDemoOnly: true,
         };
 
@@ -248,6 +259,137 @@ export const useCartStore = create<CartStoreState>()(
         }));
 
         return order;
+      },
+
+      confirmMockOrder: (restaurantId) => {
+        const order = get().lastOrderByRestaurant[restaurantId];
+        if (!order) return;
+
+        const token = order.tokenNumber ?? 1;
+        const nowIso = new Date().toISOString();
+
+        set((state) => ({
+          lastOrderByRestaurant: {
+            ...state.lastOrderByRestaurant,
+            [restaurantId]: {
+              ...order,
+              tokenNumber: token,
+              orderStatus: "confirmed",
+              confirmedAtIso: nowIso,
+              rejectedAtIso: undefined,
+              rejectionReason: undefined,
+              paymentStatus: "awaiting_payment",
+              paymentReference: `QRU-DEMO-UPI-${String(token).padStart(3, "0")}`,
+              paidAtIso: undefined,
+            },
+          },
+        }));
+      },
+
+      rejectMockOrder: (restaurantId, reason) => {
+        const order = get().lastOrderByRestaurant[restaurantId];
+        if (!order) return;
+
+        set((state) => ({
+          lastOrderByRestaurant: {
+            ...state.lastOrderByRestaurant,
+            [restaurantId]: {
+              ...order,
+              orderStatus: "rejected",
+              rejectedAtIso: new Date().toISOString(),
+              rejectionReason:
+                reason?.trim() ||
+                "Kitchen is temporarily unable to accept this order right now.",
+              paymentStatus: null,
+              paymentReference: undefined,
+              paidAtIso: undefined,
+            },
+          },
+        }));
+      },
+
+      recoverRejectedOrderToCart: (restaurantId) => {
+        const order = get().lastOrderByRestaurant[restaurantId];
+        if (!order || order.orderStatus !== "rejected") return;
+
+        const existingCart = get().itemsByRestaurant[restaurantId] ?? [];
+        const existingKeys = new Set(existingCart.map((i) => i.cartItemId));
+
+        // Merge without creating duplicate cart entries:
+        // If an identical line item isn't in cart yet, restore it; if already in cart, leave intact.
+        const merged = [...existingCart];
+        for (const orderItem of order.items) {
+          if (!existingKeys.has(orderItem.cartItemId)) {
+            merged.push({ ...orderItem });
+            existingKeys.add(orderItem.cartItemId);
+          }
+        }
+
+        set((state) => ({
+          itemsByRestaurant: {
+            ...state.itemsByRestaurant,
+            [restaurantId]: merged,
+          },
+        }));
+      },
+
+      setMockPaymentStatus: (restaurantId, status) => {
+        const order = get().lastOrderByRestaurant[restaurantId];
+        // Rejected or pending orders cannot enter the payment stage
+        if (!order || order.orderStatus !== "confirmed") return;
+
+        const token = order.tokenNumber ?? 1;
+        set((state) => ({
+          lastOrderByRestaurant: {
+            ...state.lastOrderByRestaurant,
+            [restaurantId]: {
+              ...order,
+              paymentStatus: status,
+              paymentReference:
+                order.paymentReference ??
+                `QRU-DEMO-UPI-${String(token).padStart(3, "0")}`,
+              paidAtIso:
+                status === "paid" ? new Date().toISOString() : undefined,
+            },
+          },
+        }));
+      },
+
+      dismissReviewPrompt: (restaurantId) => {
+        const order = get().lastOrderByRestaurant[restaurantId];
+        if (!order) return;
+
+        set((state) => ({
+          lastOrderByRestaurant: {
+            ...state.lastOrderByRestaurant,
+            [restaurantId]: {
+              ...order,
+              reviewDismissed: true,
+            },
+          },
+        }));
+      },
+
+      resetDemoOrderFlow: (restaurantId) => {
+        const order = get().lastOrderByRestaurant[restaurantId];
+        if (!order) return;
+
+        set((state) => ({
+          lastOrderByRestaurant: {
+            ...state.lastOrderByRestaurant,
+            [restaurantId]: {
+              ...order,
+              orderStatus: "pending_confirmation",
+              paymentStatus: null,
+              rejectionReason: undefined,
+              paymentReference: undefined,
+              confirmedAtIso: undefined,
+              rejectedAtIso: undefined,
+              paidAtIso: undefined,
+              reviewDismissed: false,
+            },
+          },
+        }));
       },
     }),
     {

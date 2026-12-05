@@ -6,6 +6,17 @@ export type SpiceLevel = "none" | "mild" | "medium" | "spicy";
 
 export type ThemeMode = "light" | "dark";
 
+export type OrderStatus = "pending_confirmation" | "confirmed" | "rejected";
+
+export type PaymentStatus =
+  | "awaiting_payment"
+  | "payment_processing"
+  | "payment_failed"
+  | "payment_expired"
+  | "paid";
+
+export type OrderFlowStage = OrderStatus | PaymentStatus;
+
 export interface CurrencyConfig {
   code: string;
   symbol: string;
@@ -127,6 +138,7 @@ export interface Restaurant {
   taxLabel: string;
   enabledServiceModes: ServiceMode[];
   isOrderingEnabled: boolean;
+  googleReviewUrl?: string;
   theme?: Partial<RestaurantTheme>;
   highlights: string[];
 }
@@ -189,5 +201,13 @@ export interface MockOrder {
   totalMinor: number;
   taxLabel: string;
   placedAtIso: string;
+  orderStatus: OrderStatus;
+  paymentStatus: PaymentStatus | null;
+  rejectionReason?: string;
+  paymentReference?: string;
+  confirmedAtIso?: string;
+  rejectedAtIso?: string;
+  paidAtIso?: string;
+  reviewDismissed?: boolean;
   isDemoOnly: true;
 }
